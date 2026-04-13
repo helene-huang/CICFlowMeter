@@ -85,26 +85,26 @@ public enum FlowFeature {
     subfl_bw_byt("Subflow Bwd Bytes","SFBwB"),			//73
     fw_win_byt("FWD Init Win Bytes","FwWB"),			//74
     bw_win_byt("Bwd Init Win Bytes","BwWB"),			//75
-    Fw_act_pkt("Fwd Act Data Pkts","FwAP"),
-    Bw_act_pkt("Bwd Act Data Pkts","BwAP"),//76
-    fw_seg_min("Fwd Seg Size Min","FwSgMI"),			//77
-    bw_seg_min("Bwd Seg Size Min", "BwSgMI"),
-    atv_avg("Active Mean","AcAG"),				//78
-    atv_std("Active Std","AcSD"),				//79
-    atv_max("Active Max","AcMA"),				//80
-    atv_min("Active Min","AcMI"),				//81
-    idl_avg("Idle Mean","IlAG"),				//82
-    idl_std("Idle Std","IlSD"),					//83
-    idl_max("Idle Max","IlMA"),					//84
-    idl_min("Idle Min","IlMI"),					//85
-    icmp_code("ICMP Code", "IcmpC"),            // 86
-    icmp_type("ICMP Type", "IcmpT"),            // 87
+    Fw_act_pkt("Fwd Act Data Pkts","FwAP"),             //76
+    Bw_act_pkt("Bwd Act Data Pkts","BwAP"),             //77
+    fw_seg_min("Fwd Seg Size Min","FwSgMI"),			//78
+    bw_seg_min("Bwd Seg Size Min", "BwSgMI"),           // 79
+    atv_avg("Active Mean","AcAG"),				//80
+    atv_std("Active Std","AcSD"),				//81
+    atv_max("Active Max","AcMA"),				//82
+    atv_min("Active Min","AcMI"),				//83
+    idl_avg("Idle Mean","IlAG"),				//84
+    idl_std("Idle Std","IlSD"),					//85
+    idl_max("Idle Max","IlMA"),					//86
+    idl_min("Idle Min","IlMI"),					//87
+    icmp_code("ICMP Code", "IcmpC"),            // 88
+    icmp_type("ICMP Type", "IcmpT"),            // 89
 
-    fwd_tcp_retrans("Fwd TCP Retrans. Count", "FwTcpRt"), //88
-    bwd_tcp_retrans("Bwd TCP Retrans. Count", "BwTcpRt"), //89
-    total_tcp_retrans("Total TCP Retrans. Count", "TotalTcpRt"), //90
+    fwd_tcp_retrans("Fwd TCP Retrans. Count", "FwTcpRt"), //90
+    bwd_tcp_retrans("Bwd TCP Retrans. Count", "BwTcpRt"), //91
+    total_tcp_retrans("Total TCP Retrans. Count", "TotalTcpRt"), //92
 
-    cum_cnx_time("Total Connection Flow Time", "TCFT"), // 91
+    cum_cnx_time("Total Connection Flow Time", "TCFT"), //93
 	
     // L4 payload (= segment payload) length stats
     fw_pay_l_tot("Fwd Segment Payload Length Total","FwSPaTO"),     //92
@@ -122,7 +122,10 @@ public enum FlowFeature {
     pay_l_avg("Segment Payload Length Mean","SPaLAG"),           //104
     pay_l_std("Segment Payload Length Std","SPaLSD"),            //105
 
-	Label("Label","LBL",new String[]{"NeedManualLabel"});	        //106
+    fw_seg_hdr_len_min("Fwd Segment Header Length Min","FwSgHLMI"),      //106
+    bw_seg_hdr_len_min("Bwd Segment Header Length Min","BwSgHLMI"),      //107
+
+	Label("Label","LBL",new String[]{"NeedManualLabel"});	        //108
 
 
 	protected static final Logger logger = LoggerFactory.getLogger(FlowFeature.class);

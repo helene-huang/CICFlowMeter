@@ -33,6 +33,16 @@ public class BasicFlow {
     private SummaryStatistics bwdSegPayloadStats = null;
     private SummaryStatistics bidirSegPayloadStats = null;
 
+    // L4 PDU ("segment") length statistics 
+    // original bugs: 
+    //    - bug 1: the fwd/bwd segment length mean values were the same as 
+    //             the old packet length mean values (i.e., only the L4 payloads were considered)
+    //    - bug 2: the fwd/bwd segment length min values were calculated as the L4 header length min values
+    // fix: L4 PDU length = segment length = L4 header + L4 payload
+    // note: there were not max and std feature for the segment lengths 
+    private SummaryStatistics fwdSegmentStats = null;
+    private SummaryStatistics bwdSegmentStats = null;
+
     private List<BasicPacketInfo> forward = null;
     private List<BasicPacketInfo> backward = null;
 
@@ -40,6 +50,12 @@ public class BasicFlow {
     private long backwardBytes;
     private long fHeaderBytes;
     private long bHeaderBytes;
+
+    // fwd/bwd segment header (L4 header) length min
+    // original bug: these were stored in the values "min_seg_size_forward" and "min_seg_size_backward"
+    // fix: variable renaming to reflect that these are L4 header length stats, not segment length stats
+    private long fwdSegHeaderLenMin;
+    private long bwdSegHeaderLenMin;
 
     // Is always the value true in this application
     private boolean isBidirectional;
@@ -57,8 +73,6 @@ public class BasicFlow {
 
     private long Act_data_pkt_forward;
     private long Act_data_pkt_backward;
-    private long min_seg_size_forward;
-    private long min_seg_size_backward;
     private int Init_Win_bytes_forward = 0;
     private int Init_Win_bytes_backward = 0;
 
@@ -179,6 +193,8 @@ public class BasicFlow {
         this.fwdSegPayloadStats = new SummaryStatistics();
         this.bwdSegPayloadStats = new SummaryStatistics();
         this.bidirSegPayloadStats = new SummaryStatistics();
+        this.fwdSegmentStats = new SummaryStatistics();
+        this.bwdSegmentStats = new SummaryStatistics();
         this.flagCounts = new HashMap<String, MutableInt>();
         initFlags();
         this.forwardBytes = 0L;
@@ -195,6 +211,8 @@ public class BasicFlow {
         this.bFIN_cnt = 0;
         this.fHeaderBytes = 0L;
         this.bHeaderBytes = 0L;
+        this.fwdSegHeaderLenMin = 0L;
+        this.bwdSegHeaderLenMin = 0L;
         this.cumulativeConnectionDuration = 0L;
         this.tcpFlowState = null;
         this.tcpPacketsSeen = new HashSet<TcpRetransmissionDTO>();
@@ -233,7 +251,9 @@ public class BasicFlow {
 
 
         if (Arrays.equals(this.src, packet.getSrc())) {
-            this.min_seg_size_forward = packet.getHeaderBytes();
+            // track fwd segment header length min
+            this.fwdSegHeaderLenMin = packet.getHeaderBytes();
+
             Init_Win_bytes_forward = packet.getTCPWindow();
 
             // track fwd packet length stats 
@@ -245,6 +265,11 @@ public class BasicFlow {
 
             // track fwd L4 payload only
             this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes());  
+
+            // track fwd segment length stats
+            this.fwdSegmentStats.addValue(
+                (double)(packet.getHeaderBytes() + packet.getPayloadBytes())
+            );
 
             this.fHeaderBytes = packet.getHeaderBytes();
 
@@ -267,7 +292,9 @@ public class BasicFlow {
                 this.fRST_cnt++;
             }
         } else {
-            this.min_seg_size_backward = packet.getHeaderBytes();
+            // track bwd segment header length min
+            this.bwdSegHeaderLenMin = packet.getHeaderBytes();
+
             Init_Win_bytes_backward = packet.getTCPWindow();
 
             // track bwd packet length stats 
@@ -279,6 +306,11 @@ public class BasicFlow {
 
             // track bwd L4 payload only
             this.bwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
+
+            // track bwd segment length stats
+            this.bwdSegmentStats.addValue(
+                (double)(packet.getHeaderBytes() + packet.getPayloadBytes())
+            );
 
             this.bHeaderBytes = packet.getHeaderBytes();
 
@@ -366,14 +398,21 @@ public class BasicFlow {
                 // track L4 payload only
                 this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
 
+                // track fwd segment length stats
+                this.fwdSegmentStats.addValue(
+                    (double)(packet.getHeaderBytes() + packet.getPayloadBytes())
+                );
+
                 this.fHeaderBytes += packet.getHeaderBytes();
+
+                // track fwd segment header length min
+                this.fwdSegHeaderLenMin = Math.min(this.fwdSegHeaderLenMin, packet.getHeaderBytes());
 
                 this.forward.add(packet);
                 this.forwardBytes += packet.getPayloadBytes();
                 if (this.forward.size() > 1)
                     this.forwardIAT.addValue(currentTimestamp - this.forwardLastSeen);
                 this.forwardLastSeen = currentTimestamp;
-                this.min_seg_size_forward = Math.min(packet.getHeaderBytes(), this.min_seg_size_forward);
                 if (packet.hasFlagPSH()) {
                     this.fPSH_cnt++;
                 }
@@ -401,6 +440,11 @@ public class BasicFlow {
                 // track L4 payload only
                 this.bwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
 
+                // track segment length stats
+                this.bwdSegmentStats.addValue(
+                    (double)(packet.getHeaderBytes() + packet.getPayloadBytes())
+                );
+
                 // set Init_win_bytes_backward if not been set. The set logic isn't 100%
                 // accurate, since it technically takes the first non-zero value, but should
                 // be good enough for most cases.
@@ -409,13 +453,14 @@ public class BasicFlow {
                 }
 
                 this.bHeaderBytes += packet.getHeaderBytes();
+                // track bwd segment header length min
+                this.bwdSegHeaderLenMin = Math.min(this.bwdSegHeaderLenMin, packet.getHeaderBytes());
 
                 this.backward.add(packet);
                 this.backwardBytes += packet.getPayloadBytes();
                 if (this.backward.size() > 1)
                     this.backwardIAT.addValue(currentTimestamp - this.backwardLastSeen);
                 this.backwardLastSeen = currentTimestamp;
-                this.min_seg_size_backward = Math.min(packet.getHeaderBytes(), this.min_seg_size_backward);
                 if (packet.hasFlagPSH()) {
                     this.bPSH_cnt++;
                 }
@@ -450,13 +495,17 @@ public class BasicFlow {
 
             this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
 
+            this.fwdSegmentStats.addValue(
+                (double)(packet.getHeaderBytes() + packet.getPayloadBytes())
+            );
+
             this.fHeaderBytes += packet.getHeaderBytes();
+            this.fwdSegHeaderLenMin = Math.min(this.fwdSegHeaderLenMin, packet.getHeaderBytes());
 
             this.forward.add(packet);
             this.forwardBytes += packet.getPayloadBytes();
             this.forwardIAT.addValue(currentTimestamp - this.forwardLastSeen);
             this.forwardLastSeen = currentTimestamp;
-            this.min_seg_size_forward = Math.min(packet.getHeaderBytes(), this.min_seg_size_forward);
         }
 
         this.flowIAT.addValue(packet.getTimeStamp() - this.flowLastSeen);
@@ -487,16 +536,12 @@ public class BasicFlow {
         return 0;
     }
 
-    public double fAvgSegmentSize() {
-        if (this.forward.size() != 0)
-            return (this.fwdPktStats.getSum() / (double) this.forward.size());
-        return 0;
+    public double getFwdSegmentLengthMean() {
+        return (fwdSegmentStats.getN() > 0) ? fwdSegmentStats.getMean() : 0;
     }
 
-    public double bAvgSegmentSize() {
-        if (this.backward.size() != 0)
-            return (this.bwdPktStats.getSum() / (double) this.backward.size());
-        return 0;
+    public double getBwdSegmentLengthMean() {
+        return (bwdSegmentStats.getN() > 0) ? bwdSegmentStats.getMean() : 0;
     }
 
     public void initFlags() {
@@ -880,8 +925,6 @@ public class BasicFlow {
         }
 
         dump += getDownUpRatio() + ",";
-        dump += fAvgSegmentSize() + ",";
-        dump += bAvgSegmentSize() + ",";
         dump += this.fHeaderBytes + ",";  //this feature is duplicated
 
 
@@ -901,8 +944,6 @@ public class BasicFlow {
         dump += this.Init_Win_bytes_backward + ",";
         dump += this.Act_data_pkt_forward + ",";
         dump += this.Act_data_pkt_forward + ",";
-        dump += this.min_seg_size_forward + ",";
-        dump += this.min_seg_size_backward + ",";
 
         if (this.flowActive.getN() > 0) {
             dump += this.flowActive.getMean() + ",";
@@ -1238,6 +1279,14 @@ public class BasicFlow {
         return bHeaderBytes;
     }
 
+    // fwd/bwd segment header length min getters
+    public long getFwdSegHeaderLenMin() {
+        return (this.forward.size() > 0) ? this.fwdSegHeaderLenMin : 0;
+    }
+    public long getBwdSegHeaderLenMin() {
+        return (this.backward.size() > 0) ? this.bwdSegHeaderLenMin : 0;
+    }
+
     public double getMinPacketLength() {
         return (forward.size() > 0 || backward.size() > 0) ? flowLengthStats.getMin() : 0;
     }
@@ -1288,12 +1337,12 @@ public class BasicFlow {
         return Act_data_pkt_backward;
     }
 
-    public long getmin_seg_size_forward() {
-        return min_seg_size_forward;
+    public double getFwdSegmentLengthMin() {
+        return (fwdSegmentStats.getN() > 0) ? fwdSegmentStats.getMin() : 0;
     }
 
-    public long getmin_seg_size_backward() {
-        return min_seg_size_backward;
+    public double getBwdSegmentLengthMin() {
+        return (bwdSegmentStats.getN() > 0) ? bwdSegmentStats.getMin() : 0;
     }
 
     public double getActiveMean() {
@@ -1499,8 +1548,8 @@ public class BasicFlow {
         dump.append(flagCounts.get("ECE").value).append(separator);                  //59
 
         dump.append(getDownUpRatio()).append(separator);                            //60
-        dump.append(fAvgSegmentSize()).append(separator);                            //62
-        dump.append(bAvgSegmentSize()).append(separator);                            //63
+        dump.append(getFwdSegmentLengthMean()).append(separator);                            //62
+        dump.append(getBwdSegmentLengthMean()).append(separator);                            //63
         //dump.append(fHeaderBytes).append(separator);								//62 dupicate with 43
 
         dump.append(fAvgBytesPerBulk()).append(separator);                            //64
@@ -1519,8 +1568,8 @@ public class BasicFlow {
         dump.append(Init_Win_bytes_backward).append(separator);                        //75
         dump.append(Act_data_pkt_forward).append(separator);                            //76
         dump.append(Act_data_pkt_backward).append(separator);                           //77
-        dump.append(min_seg_size_forward).append(separator);                        //78
-        dump.append(min_seg_size_backward).append(separator);                       //79
+        dump.append(getFwdSegmentLengthMin()).append(separator);                        //78
+        dump.append(getBwdSegmentLengthMin()).append(separator);                       //79
 
 
         if (this.flowActive.getN() > 0) {
@@ -1547,14 +1596,14 @@ public class BasicFlow {
             dump.append(0).append(separator);
         }
 
-        dump.append(icmpCode).append(separator);                                    // 88
-        dump.append(icmpType).append(separator);                                    // 89
+        dump.append(icmpCode).append(separator);                                    //88
+        dump.append(icmpType).append(separator);                                    //89
 
-        dump.append(fwdTcpRetransCnt).append(separator);                                    // 88
-        dump.append(bwdTcpRetransCnt).append(separator);                                    // 89
-        dump.append(fwdTcpRetransCnt+bwdTcpRetransCnt).append(separator);                   // 90
+        dump.append(fwdTcpRetransCnt).append(separator);                                    //90
+        dump.append(bwdTcpRetransCnt).append(separator);                                    //91
+        dump.append(fwdTcpRetransCnt+bwdTcpRetransCnt).append(separator);                   //92
 
-        dump.append(cumulativeConnectionDuration).append(separator);                //91
+        dump.append(cumulativeConnectionDuration).append(separator);                //93
 
         // L4 payload (= segment payload) length stats
         dump.append(this.getFwdSegPayloadLengthTotal()).append(separator);          //92
@@ -1571,9 +1620,12 @@ public class BasicFlow {
         dump.append(this.getBidirSegPayloadLengthMin()).append(separator);          //103
         dump.append(this.getBidirSegPayloadLengthMean()).append(separator);         //104
         dump.append(this.getBidirSegPayloadLengthStd()).append(separator);          //105
-        
 
-        dump.append(getLabel());                                                    //102
+        // fwd/bwd segment header (L4 header) length min
+        dump.append(this.getFwdSegHeaderLenMin()).append(separator);                //106
+        dump.append(this.getBwdSegHeaderLenMin()).append(separator);                //107
+        
+        dump.append(getLabel());                                                    //108
 
         return dump.toString();
     }
