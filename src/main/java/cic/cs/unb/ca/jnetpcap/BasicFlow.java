@@ -5,11 +5,34 @@ import java.util.*;
 import org.apache.commons.math3.stat.descriptive.SummaryStatistics;
 import org.jnetpcap.packet.format.FormatUtils;
 
+
+// Layer and PDU terminology 
+// PDU (Protocol Data Unit): the data unit at a given network layer, including
+// that layer's header plus everything it encapsulates
+// 		L3 PDU = packet = IP datagram = L3 (IP) header + L4 header + L4 payload
+// 		L4 PDU = segment = L4 unit = L4 (TCP/UDP/SCTP) header + L4 payload
+// "segment" is used loosely throughout to mean any L4 PDU regardless of protocol
+// strictly speaking, the correct terms should be: TCP segment, UDP datagram, etc.
+
+
 public class BasicFlow {
 
     private final static String separator = ",";
+
+    // L3 PDU length (i.e., full wire-level packet length) statistics 
+    // original bug: these stats were fed only L4 payload bytes, so "packet length"
+    // features actually described payload size, not IP datagram size
+    // fix: packet length = L3 header + L4 header + L4 payload 
     private SummaryStatistics fwdPktStats = null;
     private SummaryStatistics bwdPktStats = null;
+    private SummaryStatistics flowLengthStats = null;
+    
+    // L4 payload length statistics
+    // originally mislabeled as "packet" length stats
+    private SummaryStatistics fwdSegPayloadStats = null;
+    private SummaryStatistics bwdSegPayloadStats = null;
+    private SummaryStatistics bidirSegPayloadStats = null;
+
     private List<BasicPacketInfo> forward = null;
     private List<BasicPacketInfo> backward = null;
 
@@ -53,7 +76,6 @@ public class BasicFlow {
     private SummaryStatistics flowIAT = null;
     private SummaryStatistics forwardIAT = null;
     private SummaryStatistics backwardIAT = null;
-    private SummaryStatistics flowLengthStats = null;
     private SummaryStatistics flowActive = null;
     private SummaryStatistics flowIdle = null;
 
@@ -154,6 +176,9 @@ public class BasicFlow {
         this.flowLengthStats = new SummaryStatistics();
         this.fwdPktStats = new SummaryStatistics();
         this.bwdPktStats = new SummaryStatistics();
+        this.fwdSegPayloadStats = new SummaryStatistics();
+        this.bwdSegPayloadStats = new SummaryStatistics();
+        this.bidirSegPayloadStats = new SummaryStatistics();
         this.flagCounts = new HashMap<String, MutableInt>();
         initFlags();
         this.forwardBytes = 0L;
@@ -195,13 +220,34 @@ public class BasicFlow {
         this.flowLastSeen = packet.getTimeStamp();
         this.startActiveTime = packet.getTimeStamp();
         detectUpdateSubflows(packet);
-        this.flowLengthStats.addValue((double) packet.getPayloadBytes());
+
+        // track fwd and bwd packet length stats 
+        this.flowLengthStats.addValue(
+            (double)(packet.getPacketHeaderBytes()
+                + packet.getHeaderBytes()
+                + packet.getPayloadBytes())
+        ); 
+
+        // track fwd and bwd L4 payload stats
+        this.bidirSegPayloadStats.addValue((double)(packet.getPayloadBytes())); 
+
 
         if (Arrays.equals(this.src, packet.getSrc())) {
             this.min_seg_size_forward = packet.getHeaderBytes();
             Init_Win_bytes_forward = packet.getTCPWindow();
-            this.fwdPktStats.addValue((double) packet.getPayloadBytes());
+
+            // track fwd packet length stats 
+            this.fwdPktStats.addValue(
+                (double)(packet.getPacketHeaderBytes()
+                    + packet.getHeaderBytes()
+                    + packet.getPayloadBytes())
+            );
+
+            // track fwd L4 payload only
+            this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes());  
+
             this.fHeaderBytes = packet.getHeaderBytes();
+
             this.forwardLastSeen = packet.getTimeStamp();
             this.forwardBytes += packet.getPayloadBytes();
             this.forward.add(packet);
@@ -223,8 +269,19 @@ public class BasicFlow {
         } else {
             this.min_seg_size_backward = packet.getHeaderBytes();
             Init_Win_bytes_backward = packet.getTCPWindow();
-            this.bwdPktStats.addValue((double) packet.getPayloadBytes());
+
+            // track bwd packet length stats 
+            this.bwdPktStats.addValue(
+                (double)(packet.getPacketHeaderBytes()
+                    + packet.getHeaderBytes()
+                    + packet.getPayloadBytes())
+            );
+
+            // track bwd L4 payload only
+            this.bwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
+
             this.bHeaderBytes = packet.getHeaderBytes();
+
             this.backwardLastSeen = packet.getTimeStamp();
             this.backwardBytes += packet.getPayloadBytes();
             this.backward.add(packet);
@@ -283,13 +340,34 @@ public class BasicFlow {
         handleTcpRetransmissionFields(packet);
         long currentTimestamp = packet.getTimeStamp();
         if (isBidirectional) {
-            this.flowLengthStats.addValue((double) packet.getPayloadBytes());
+
+            // track fwd and bwd packet length stats 
+            this.flowLengthStats.addValue(
+                (double)(packet.getPacketHeaderBytes()
+                    + packet.getHeaderBytes()
+                    + packet.getPayloadBytes())
+            ); 
+
+            // track fwd and bwd L4 payload stats
+            this.bidirSegPayloadStats.addValue((double)(packet.getPayloadBytes())); 
+
             if (Arrays.equals(this.src, packet.getSrc())) {
                 if (packet.getPayloadBytes() >= 1) {
                     this.Act_data_pkt_forward++;
                 }
-                this.fwdPktStats.addValue((double) packet.getPayloadBytes());
+
+                // track fwd packet length stats 
+                this.fwdPktStats.addValue(
+                    (double)(packet.getPacketHeaderBytes()
+                        + packet.getHeaderBytes()
+                        + packet.getPayloadBytes())
+                );
+
+                // track L4 payload only
+                this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
+
                 this.fHeaderBytes += packet.getHeaderBytes();
+
                 this.forward.add(packet);
                 this.forwardBytes += packet.getPayloadBytes();
                 if (this.forward.size() > 1)
@@ -312,14 +390,26 @@ public class BasicFlow {
                 if (packet.getPayloadBytes() >= 1) {
                     this.Act_data_pkt_backward++;
                 }
-                this.bwdPktStats.addValue((double) packet.getPayloadBytes());
+
+                // track bwd packet length stats 
+                this.bwdPktStats.addValue(
+                    (double)(packet.getPacketHeaderBytes()
+                        + packet.getHeaderBytes()
+                        + packet.getPayloadBytes())
+                );
+
+                // track L4 payload only
+                this.bwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
+
                 // set Init_win_bytes_backward if not been set. The set logic isn't 100%
                 // accurate, since it technically takes the first non-zero value, but should
                 // be good enough for most cases.
                 if (Init_Win_bytes_backward == 0) {
                     Init_Win_bytes_backward = packet.getTCPWindow();
                 }
+
                 this.bHeaderBytes += packet.getHeaderBytes();
+
                 this.backward.add(packet);
                 this.backwardBytes += packet.getPayloadBytes();
                 if (this.backward.size() > 1)
@@ -343,9 +433,25 @@ public class BasicFlow {
             if (packet.getPayloadBytes() >= 1) {
                 this.Act_data_pkt_forward++;
             }
-            this.fwdPktStats.addValue((double) packet.getPayloadBytes());
-            this.flowLengthStats.addValue((double) packet.getPayloadBytes());
+
+            this.fwdPktStats.addValue(
+                (double)(packet.getPacketHeaderBytes()
+                    + packet.getHeaderBytes()
+                    + packet.getPayloadBytes())
+            );
+
+            this.flowLengthStats.addValue(
+                (double)(packet.getPacketHeaderBytes()
+                    + packet.getHeaderBytes()
+                    + packet.getPayloadBytes())
+            ); 
+
+            this.bidirSegPayloadStats.addValue((double)(packet.getPayloadBytes())); 
+
+            this.fwdSegPayloadStats.addValue((double) packet.getPayloadBytes()); 
+
             this.fHeaderBytes += packet.getHeaderBytes();
+
             this.forward.add(packet);
             this.forwardBytes += packet.getPayloadBytes();
             this.forwardIAT.addValue(currentTimestamp - this.forwardLastSeen);
@@ -1013,6 +1119,40 @@ public class BasicFlow {
         return (bwdPktStats.getN() > 0L) ? bwdPktStats.getStandardDeviation() : 0;
     }
 
+    // fwd L4 payload (= segment payload) stats -- used to be called "packet" length stats in the original version
+    public double getFwdSegPayloadLengthTotal() {
+        return (this.fwdSegPayloadStats.getN() > 0) ? this.fwdSegPayloadStats.getSum() : 0;
+    }
+    public double getFwdSegPayloadLengthMax() {
+    return (fwdSegPayloadStats.getN() > 0) ? fwdSegPayloadStats.getMax() : 0;
+    }
+    public double getFwdSegPayloadLengthMin() {
+        return (fwdSegPayloadStats.getN() > 0) ? fwdSegPayloadStats.getMin() : 0;
+    }
+    public double getFwdSegPayloadLengthMean() {
+        return (fwdSegPayloadStats.getN() > 0) ? fwdSegPayloadStats.getMean() : 0;
+    }
+    public double getFwdSegPayloadLengthStd() {
+        return (fwdSegPayloadStats.getN() > 0) ? fwdSegPayloadStats.getStandardDeviation() : 0;
+    }
+
+    // bwd L4 payload stats 
+    public double getBwdSegPayloadLengthTotal() {
+        return (this.bwdSegPayloadStats.getN() > 0) ? this.bwdSegPayloadStats.getSum() : 0;
+    }
+    public double getBwdSegPayloadLengthMax() {
+    return (bwdSegPayloadStats.getN() > 0) ? bwdSegPayloadStats.getMax() : 0;
+    }
+    public double getBwdSegPayloadLengthMin() {
+        return (bwdSegPayloadStats.getN() > 0) ? bwdSegPayloadStats.getMin() : 0;
+    }
+    public double getBwdSegPayloadLengthMean() {
+        return (bwdSegPayloadStats.getN() > 0) ? bwdSegPayloadStats.getMean() : 0;
+    }
+    public double getBwdSegPayloadLengthStd() {
+        return (bwdSegPayloadStats.getN() > 0) ? bwdSegPayloadStats.getStandardDeviation() : 0;
+    }
+
     public double getFlowBytesPerSec() {
         //flow duration is in microseconds, therefore packets per seconds = packets / (duration/1000000)
         return ((double) (forwardBytes + backwardBytes)) / ((double) getFlowDuration() / 1000000L);
@@ -1112,6 +1252,20 @@ public class BasicFlow {
 
     public double getPacketLengthStd() {
         return (forward.size() > 0 || backward.size() > 0) ? flowLengthStats.getStandardDeviation() : 0;
+    }
+
+    // bidirectional L4 payload stat getters
+        public double getBidirSegPayloadLengthMin() {
+        return (forward.size() > 0 || backward.size() > 0) ? bidirSegPayloadStats.getMin() : 0;
+    }
+    public double getBidirSegPayloadLengthMax() {
+        return (forward.size() > 0 || backward.size() > 0) ? bidirSegPayloadStats.getMax() : 0;
+    }
+    public double getBidirSegPayloadLengthMean() {
+        return (forward.size() > 0 || backward.size() > 0) ? bidirSegPayloadStats.getMean() : 0;
+    }
+    public double getBidirSegPayloadLengthStd() {
+        return (forward.size() > 0 || backward.size() > 0) ? bidirSegPayloadStats.getStandardDeviation() : 0;
     }
 
     public int getFlagCount(String key) {
@@ -1401,7 +1555,25 @@ public class BasicFlow {
         dump.append(fwdTcpRetransCnt+bwdTcpRetransCnt).append(separator);                   // 90
 
         dump.append(cumulativeConnectionDuration).append(separator);                //91
-        dump.append(getLabel());                                                    //92
+
+        // L4 payload (= segment payload) length stats
+        dump.append(this.getFwdSegPayloadLengthTotal()).append(separator);          //92
+        dump.append(this.getFwdSegPayloadLengthMax()).append(separator);            //93
+        dump.append(this.getFwdSegPayloadLengthMin()).append(separator);            //94
+        dump.append(this.getFwdSegPayloadLengthMean()).append(separator);           //95
+        dump.append(this.getFwdSegPayloadLengthStd()).append(separator);            //96
+        dump.append(this.getBwdSegPayloadLengthTotal()).append(separator);          //97
+        dump.append(this.getBwdSegPayloadLengthMax()).append(separator);            //98
+        dump.append(this.getBwdSegPayloadLengthMin()).append(separator);            //99
+        dump.append(this.getBwdSegPayloadLengthMean()).append(separator);           //100
+        dump.append(this.getBwdSegPayloadLengthStd()).append(separator);            //101
+        dump.append(this.getBidirSegPayloadLengthMax()).append(separator);          //102
+        dump.append(this.getBidirSegPayloadLengthMin()).append(separator);          //103
+        dump.append(this.getBidirSegPayloadLengthMean()).append(separator);         //104
+        dump.append(this.getBidirSegPayloadLengthStd()).append(separator);          //105
+        
+
+        dump.append(getLabel());                                                    //102
 
         return dump.toString();
     }
